@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ATS Resume Checker</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/styles.css' %}">
+  </head>
+  <body class="page">
+    <div class="container">
+      <header class="header">
+        <div class="header-row">
+          <div class="brand">
+            <h1 class="title">ATS Resume Checker</h1>
+            <p class="subtitle">Upload your resume and paste a job description to analyze your match.</p>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-grid">
+        <form id="uploadForm" class="card" method="post">
+          {% csrf_token %}
+          <div class="dropzone" id="dropzone">
+            <div class="dropzone-icon">⬆</div>
+            <p>Drag & drop your PDF/DOCX here or click to browse</p>
+            <input id="fileInput" name="file" type="file" accept=".pdf,.docx" class="hidden" />
+            <button type="button" id="browseBtn" class="btn btn-primary">Choose File</button>
+            <p id="fileName" class="muted"></p>
+          </div>
+
+          <div class="field">
+            <label for="jobDescription">Job Description</label>
+            <textarea id="jobDescription" placeholder="Paste the job description here..."></textarea>
+          </div>
+
+          <div class="actions end">
+            <button type="submit" class="btn btn-success">Analyze</button>
+          </div>
+        </form>
+        
+        <div class="card" style="display:none"></div>
+      </main>
+      <p class="muted" style="margin-top:12px">Tip: Paste a job description to get a JD match score and targeted missing keywords.</p>
+    </div>
+
+    <!-- spinner removed by request -->
+
+    <div id="toast" class="toast hidden">Resume uploaded successfully!</div>
+
+    <script>
+      function getCookie(name) {
+        const value = `; ${document.cookie}`;
+        const parts = value.split(`; ${name}=`);
+        if (parts.length === 2) return parts.pop().split(';').shift();
+      }
+      const csrftoken = getCookie('csrftoken');
+      const fileInput = document.getElementById('fileInput');
+      const browseBtn = document.getElementById('browseBtn');
+      const fileName = document.getElementById('fileName');
+      const uploadForm = document.getElementById('uploadForm');
+      const jobDescription = document.getElementById('jobDescription');
+      const spinner = { classList: { add(){}, remove(){} } }; // no-op spinner
+      const toast = document.getElementById('toast');
+      const dropzone = document.getElementById('dropzone');
+
+      browseBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => {
+        fileName.textContent = fileInput.files[0] ? fileInput.files[0].name : '';
+      });
+
+      // Basic drag & drop
+      ;['dragenter','dragover'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('drag'); }));
+      ;['dragleave','drop'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('drag'); }));
+      dropzone.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) { fileInput.files = e.dataTransfer.files; fileName.textContent = f.name; } });
+
+      function showError(message){
+        alert(message || 'Something went wrong. Please try again.');
+      }
+
+      uploadForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!fileInput.files[0]) { alert('Please choose a resume file.'); return; }
+        // spinner disabled
+        const fd = new FormData();
+        fd.append('file', fileInput.files[0]);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        try {
+          const uploadRes = await fetch('/api/upload-resume/', {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrftoken },
+            body: fd,
+            signal: controller.signal
+          });
+          if (!uploadRes.ok) return showError('Upload failed');
+          // Toast
+          toast.classList.remove('hidden');
+          setTimeout(() => toast.classList.add('hidden'), 1800);
+          const { resume_id } = await uploadRes.json();
+          try { sessionStorage.setItem('last_resume_id', String(resume_id)); } catch(e) {}
+
+          // Analyze ATS
+          const analyzeRes = await fetch(`/api/analyze-resume/${resume_id}/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrftoken },
+            signal: controller.signal
+          });
+          if (!analyzeRes.ok) return showError('Analysis failed');
+          const analyze = await analyzeRes.json();
+
+          // Match with JD if provided
+          let match = { match_score: null, missing_keywords: [] };
+          const jd = jobDescription.value.trim();
+          if (jd) {
+            const matchRes = await fetch(`/api/match-resume/${resume_id}/`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrftoken },
+              body: JSON.stringify({ job_description: jd }),
+              signal: controller.signal
+            });
+            if (!matchRes.ok) return showError('JD match failed');
+            match = await matchRes.json();
+          }
+
+          const payload = encodeURIComponent(JSON.stringify({ analyze, match }));
+          window.location.href = `/api/results/?data=${payload}`;
+        } catch (err) {
+          const msg = (err && err.name === 'AbortError') ? 'Request timed out. Please try again.' : (err && err.message ? err.message : 'Network error. Please try again.');
+          console.error('Analyze error:', err);
+          showError(msg);
+        } finally {
+          clearTimeout(timeout);
+          // spinner disabled
+        }
+      });
+    </script>
+  </body>
+  </html>
+
+

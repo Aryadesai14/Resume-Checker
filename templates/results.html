@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Results - ATS Resume Checker</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/styles.css' %}">
+  </head>
+  <body class="page">
+    <div class="container">
+      <header class="header-row">
+        <h1 class="title">Analysis Results</h1>
+        <div class="header-actions">
+          <a href="/api/" class="btn btn-outline">New Analysis</a>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>ATS Score</h2>
+        <div class="progress" style="margin-top:12px">
+          <div id="scoreBar" class="progress-bar"></div>
+        </div>
+        <p id="scoreText" class="muted" style="margin-top:6px"></p>
+      </section>
+
+      <section class="grid-2" style="margin-top:24px">
+        <div class="card">
+          <h3>Missing Sections</h3>
+          <div id="missingSections" style="margin-top:10px"></div>
+        </div>
+        <div class="card">
+          <h3>Keyword Match</h3>
+          <div style="overflow-x:auto;margin-top:10px">
+            <table class="kv">
+              <thead><tr><th>Keyword</th><th>Present</th></tr></thead>
+              <tbody id="keywordTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-2" style="margin-top:24px">
+        <div class="card">
+          <h3>Suggestions</h3>
+          <ul id="suggestions" class="bullets"></ul>
+        </div>
+        <div class="card">
+          <h3>JD Match</h3>
+          <p id="matchScore" style="margin-top:6px"></p>
+          <div id="missingKeywords" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px"></div>
+          <div style="margin-top:14px;display:flex;gap:10px">
+            <button id="downloadPdf" class="btn btn-success">Download PDF Report</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const dataParam = params.get('data');
+      if (dataParam) {
+        const { analyze, match } = JSON.parse(decodeURIComponent(dataParam));
+        const score = analyze?.score ?? 0;
+        document.getElementById('scoreBar').style.width = score + '%';
+        document.getElementById('scoreText').textContent = score + '%';
+
+        const missing = analyze?.missing_sections || [];
+        const missingWrap = document.getElementById('missingSections');
+        missingWrap.innerHTML = missing.length ? '' : '<p class="muted">None 🎉</p>';
+        missing.forEach(s => {
+          const card = document.createElement('div');
+          card.className = 'card';
+          card.style.padding = '10px';
+          card.textContent = s;
+          missingWrap.appendChild(card);
+        });
+
+        const kw = analyze?.keyword_match || {};
+        const tbody = document.getElementById('keywordTable');
+        Object.entries(kw).forEach(([name, present]) => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td>${name}</td><td>${present ? '✅' : '❌'}</td>`;
+          tbody.appendChild(tr);
+        });
+
+        const sugg = analyze?.suggestions || [];
+        const sUl = document.getElementById('suggestions');
+        sugg.forEach(t => {
+          const li = document.createElement('li');
+          li.textContent = t;
+          sUl.appendChild(li);
+        });
+
+        if (match) {
+          const ms = match.match_score ?? null;
+          document.getElementById('matchScore').textContent = ms !== null ? `Match Score: ${ms}%` : 'Match Score: n/a';
+          const mk = match.missing_keywords || [];
+          const mkWrap = document.getElementById('missingKeywords');
+          mk.forEach(k => {
+            const tag = document.createElement('span');
+            tag.className = 'chip';
+            tag.textContent = k;
+            mkWrap.appendChild(tag);
+          });
+
+          const pdfBtn = document.getElementById('downloadPdf');
+          pdfBtn.addEventListener('click', async () => {
+            const params = new URLSearchParams();
+            if (match && typeof match.match_score === 'number') params.set('match_score', match.match_score);
+            if (match && Array.isArray(match.missing_keywords) && match.missing_keywords.length) params.set('missing_keywords', match.missing_keywords.join(','));
+
+            // Resume id is not in this page; derive from history state embedded in data payload? Not present.
+            // Instead, ask backend to include resume_id in analyze response in future.
+            // For now, try to find it in document.referrer payload (not reliable). We'll store it in sessionStorage on upload.
+            const rid = sessionStorage.getItem('last_resume_id');
+            if (!rid) { alert('Resume id not found for PDF. Please re-run analysis.'); return; }
+            const url = `/api/report-pdf/${rid}/?` + params.toString();
+            window.open(url, '_blank');
+          });
+        }
+      }
+    </script>
+  </body>
+  </html>
+
+
